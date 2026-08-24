@@ -53,11 +53,25 @@ Different pairs can coexist. For example, Damage plus Stun is valid, and Heal pl
 
 - `character_tagline` is the short line beneath the class name; `character_description` is the longer class-role/flavor paragraph.
 - Text limits are measured in UTF-8 bytes: `character_name` 20, `character_tagline` 80, `character_description` 200, every SKILL `name` 20, and every SKILL `description` 200. ASCII characters use one byte; do not assume one character always equals one byte.
+- `icon_name` must be an exact `icon_name` value from `MT2_Icon_Catalog.csv`. Use its category, family, colours, visual description and tags to choose an appropriate icon. Leave it blank to preserve the icon in the base PNG.
 - A blank character tagline or description preserves the value in the base PNG; `<blank>` deliberately erases it.
 - A blank skill `description` preserves the description already in the base PNG.
 - The literal value `<blank>` deliberately stores an empty description or definition.
-- Model, colours, scales, costume and icons do not exist in this CSV and are preserved from the base PNG by the editor.
+- Model, colours, scales and costume are not editable through this CSV. Ability icons are changed only when a valid `icon_name` is supplied; blank preserves the base icon.
+
+## Icon catalogue
+
+`MT2_Icon_Catalog.csv` contains metadata for 578 confirmed 128x128 game icons in four categories: Attack, Buff, Debuff and Heal. Its columns are:
+
+- `icon_name`: exact asset path to copy into a SKILL row;
+- `category`: game icon folder/category;
+- `family` and `variant`: source icon-set name and numbered variant;
+- `primary_color`, `secondary_color` and `brightness`: generated visual metadata;
+- `visual_description`: concise LLM-readable description;
+- `tags`: searchable theme, role and colour keywords.
+
+Do not add catalogue rows to the class CSV and do not modify the catalogue. Select one listed path per skill, or leave `icon_name` blank. The catalogue contains metadata only; original game artwork remains on the user's computer.
 
 ## Reusable prompt
 
-> Create or edit this MMORPG Tycoon 2 character class using only values allowed by the SCHEMA row. Fill the CHARACTER row, including character_name, character_tagline, character_description, health, mana, rage, and speed. Respect these UTF-8 byte limits: character_name 20, character_tagline 80, character_description 200, every SKILL name 20, and every SKILL description 200. Read and preserve all three REFERENCE rows: they define every effect name, what its value means, its duration rule, and its behavior. Preserve the exact CSV headers, one SCHEMA row, one CHARACTER row, three REFERENCE rows, all 12 SKILL rows, unique slot numbers 1-12, and schema_version 2. Put effects only into SKILL effect_N_type/value/duration triplets. Never combine either member of these pairs on one skill: Damage/Heal; Damage Over Time/Heal Over Time; Drain Mana/Charge Mana; Drain Mana Over Time/Charge Mana Over Time; Reduce Rage/Generate Rage; Drain Rage Over Time/Generate Rage Over Time; Protect/Weaken. Return only the complete CSV in a code block, with no commentary.
+> Create or edit this MMORPG Tycoon 2 character class using only values allowed by the SCHEMA row. Fill the CHARACTER row, including character_name, character_tagline, character_description, health, mana, rage, and speed. Respect these UTF-8 byte limits: character_name 20, character_tagline 80, character_description 200, every SKILL name 20, and every SKILL description 200. Use only icon_name paths listed in MT2_Icon_Catalog.csv; choose them by category, visual_description and tags, or leave icon_name blank to preserve the base PNG icon. Read and preserve all three REFERENCE rows: they define every effect name, what its value means, its duration rule, and its behavior. Preserve the exact CSV headers, one SCHEMA row, one CHARACTER row, three REFERENCE rows, all 12 SKILL rows, unique slot numbers 1-12, and schema_version 2. Put effects only into SKILL effect_N_type/value/duration triplets. Never combine either member of these pairs on one skill: Damage/Heal; Damage Over Time/Heal Over Time; Drain Mana/Charge Mana; Drain Mana Over Time/Charge Mana Over Time; Reduce Rage/Generate Rage; Drain Rage Over Time/Generate Rage Over Time; Protect/Weaken. Return only the complete class CSV in a code block, with no commentary.

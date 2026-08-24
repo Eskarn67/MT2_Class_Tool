@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('mt2_core.py', '.')]
+datas = [('mt2_core.py', '.'), ('icon_assets.py', '.'), ('MT2_Icon_Catalog.csv', '.'), ('LLM_GUIDE.md', '.')]
 binaries = []
 hiddenimports = ['tkinter']
 tmp_ret = collect_all('PIL')

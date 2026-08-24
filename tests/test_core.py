@@ -1,8 +1,12 @@
 import csv
+from io import BytesIO
 import os
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
+
+from PIL import Image
 
 from mt2_core import (
     ABILITY_DESCRIPTION_MAX_BYTES,
@@ -26,6 +30,7 @@ from mt2_core import (
     validate_document,
     write_document_csv,
 )
+from icon_assets import create_llm_package, discover_icon_files, extract_ability_icons, load_icon_catalog
 
 
 class CoreTests(unittest.TestCase):
@@ -85,6 +90,107 @@ class CoreTests(unittest.TestCase):
             build_card_from_csv(self.card, csv_path, png_path)
             self.assertEqual(read_card(self.card).record, read_card(png_path).record)
             self.assertTrue(validate_card(png_path)["header_matches_payload"])
+
+    def test_icon_name_round_trip_and_confirmed_change(self):
+        first = Path("upload/Dreadknight.png")
+        second = Path("upload/Dreadknight1.png")
+        if not first.is_file() or not second.is_file():
+            self.skipTest("Dreadknight icon comparison cards are not available")
+        original = extract_document(first)
+        changed = extract_document(second)
+        self.assertEqual(original.skills[0]["icon_name"], "abilityicons/attack/warlock_25.png")
+        self.assertEqual(changed.skills[0]["icon_name"], "abilityicons/attack/shamanskill_40.png")
+        self.assertEqual(original.skills[1:], changed.skills[1:])
+        original.character["character_name"] = changed.character["character_name"]
+        original.skills[0]["icon_name"] = changed.skills[0]["icon_name"]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "icon-change.png"
+            build_card_from_document(first, original, output)
+            self.assertEqual(read_card(output).record, read_card(second).record)
+
+    def test_old_schema_v2_without_icon_column_preserves_base_icon(self):
+        with tempfile.TemporaryDirectory() as directory:
+            csv_path = Path(directory) / "old-v2.csv"
+            export_template_csv(csv_path)
+            with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+                reader = csv.DictReader(handle)
+                rows = list(reader)
+                fields = [field for field in (reader.fieldnames or []) if field != "icon_name"]
+            with csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(rows)
+            document = read_document_csv(csv_path)
+            self.assertTrue(all(skill["icon_name"] == "" for skill in document.skills))
+
+    def test_invalid_icon_path_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            csv_path = Path(directory) / "invalid-icon.csv"
+            export_template_csv(csv_path)
+            document = read_document_csv(csv_path)
+            document.skills[0]["icon_name"] = "../../outside.png"
+            with self.assertRaisesRegex(MT2Error, "abilityicons/attack"):
+                validate_document(document)
+
+    def test_unknown_well_formed_icon_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            csv_path = Path(directory) / "unknown-icon.csv"
+            export_template_csv(csv_path)
+            document = read_document_csv(csv_path)
+            document.skills[0]["icon_name"] = "abilityicons/attack/not_a_real_icon_999.png"
+            with self.assertRaisesRegex(MT2Error, "not listed"):
+                validate_document(document)
+
+    def test_game_zip_extracts_only_valid_local_ability_icons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "MMORPG.zip"
+            cache = Path(directory) / "cache"
+            image_data = BytesIO()
+            Image.new("RGBA", (128, 128), (120, 40, 200, 255)).save(image_data, format="PNG")
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("game/data/abilityicons/attack/test_01.png", image_data.getvalue())
+                archive.writestr("game/data/unrelated/readme.txt", "ignored")
+            result = extract_ability_icons(archive_path, cache)
+            self.assertEqual(result["icons"], 1)
+            icons = discover_icon_files(cache)
+            self.assertEqual(set(icons), {"abilityicons/attack/test_01.png"})
+
+    def test_game_zip_rejects_ability_icon_path_traversal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "MMORPG.zip"
+            image_data = BytesIO()
+            Image.new("RGBA", (32, 32), (255, 255, 255, 255)).save(image_data, format="PNG")
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("abilityicons/attack/../../outside.png", image_data.getvalue())
+            with self.assertRaisesRegex(MT2Error, "Unsafe"):
+                extract_ability_icons(archive_path, Path(directory) / "cache")
+
+    def test_bundled_icon_catalog_has_all_confirmed_assets(self):
+        catalog_path = Path(__file__).resolve().parents[1] / "MT2_Icon_Catalog.csv"
+        rows = load_icon_catalog(catalog_path)
+        self.assertEqual(len(rows), 578)
+        categories = {row["category"] for row in rows}
+        self.assertEqual(categories, {"Attack", "Buff", "Debuff", "Heal"})
+        by_name = {row["icon_name"]: row for row in rows}
+        self.assertIn("purple magical spiral", by_name["abilityicons/attack/warlock_25.png"]["visual_description"].casefold())
+
+    def test_llm_package_contains_metadata_but_no_game_artwork(self):
+        project = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            class_csv = Path(directory) / "class.csv"
+            package_path = Path(directory) / "package.zip"
+            export_template_csv(class_csv)
+            create_llm_package(
+                package_path,
+                class_csv,
+                project / "MT2_Icon_Catalog.csv",
+                project / "LLM_GUIDE.md",
+                "Edit this class safely.",
+            )
+            with zipfile.ZipFile(package_path) as package:
+                names = set(package.namelist())
+                self.assertEqual(names, {"MT2_Class.csv", "MT2_Icon_Catalog.csv", "LLM_GUIDE.md", "LLM_PROMPT.txt"})
+                self.assertFalse(any(name.casefold().endswith(".png") for name in names))
 
     def test_changed_record_updates_length_header(self):
         self.require_card()

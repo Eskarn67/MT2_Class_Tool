@@ -2,7 +2,7 @@
 
 A Windows desktop editor for the character data hidden inside MMORPG Tycoon 2 class-card PNG files. It keeps all 12 skills visible in one window and supports a self-describing CSV designed for safe collaboration with an LLM.
 
-The editor changes the class name, tagline, description, base health, mana, rage, movement speed, and supported skill fields. The base PNG's model, colours, scales, costume and ability icons are preserved.
+The editor changes the class name, tagline, description, base health, mana, rage, movement speed, supported skill fields and ability icons. The base PNG's model, colours, scales and costume are preserved. An icon is also preserved whenever its `icon_name` field is left blank.
 
 ## Download
 
@@ -27,18 +27,20 @@ Python is needed only to build the EXE. The resulting executable includes Python
 1. Export a known-good 280x500 character-class PNG from MMORPG Tycoon 2.
 2. Back up your game save and that PNG.
 3. Open the PNG with **Open Base PNG**. The editor loads the character and all 12 skills.
-4. Edit directly in the window, or click **Export CSV**.
-5. To use an LLM, click **Copy LLM Prompt** and give the LLM both the prompt and exported CSV.
-6. Import the returned CSV and click **Validate All**.
-7. Click **Build & Verify PNG**, choose a new filename, and import that new PNG in game.
+4. Optional: click **Load Game Icons** and select `MMORPG.zip` from the game's `Data` folder. The editor safely extracts only `abilityicons/*.png` into the user's local application-data cache.
+5. Edit directly in the window, or click **Export CSV**.
+6. For an LLM, use **LLM Package** to export the class CSV, icon catalogue, guide and prompt together. The package contains icon descriptions and asset paths, not copyrighted image files.
+7. Import the returned class CSV and click **Validate All**.
+8. Click **Build & Verify PNG**, choose a new filename, and import that new PNG in game.
 
 Never overwrite the base card. The editor blocks that operation.
 
 ## Editor layout
 
 - **Character:** name, card tagline, longer class description, health, mana, rage and speed.
-- **All 12 Skills:** a permanent overview showing slot, level, name, definition, cast, cooldown, costs and effect summary.
-- **Selected Skill:** mechanics, costs, visuals, eight effect positions and description on one scrollable page—no three-tab modal.
+- **All 12 Skills:** a permanent overview showing slot, level, name, selected icon, definition, cast, cooldown, costs and effect summary.
+- **Selected Skill:** mechanics, costs, visuals, searchable icon picker, eight effect positions and description on one scrollable page—no three-tab modal.
+- **Icon browser:** previews locally extracted game icons and searches 578 confirmed assets by category, family, filename, colour, brightness, description and tags.
 - **Dark/light mode:** dark mode is the default; the top-right toggle is remembered between launches.
 - **Duplicate to Next:** copies the selected ability while keeping the next slot and its unlock level.
 
@@ -59,10 +61,13 @@ Confirmed game-safe text limits are measured in UTF-8 bytes: character name 20, 
 
 `LLM_GUIDE.md` is a standalone reference that can be supplied to an LLM alongside the CSV. The same short reusable prompt is available from **Copy LLM Prompt** in the editor.
 
+`MT2_Icon_Catalog.csv` describes the confirmed icon paths without redistributing the artwork. **LLM Package** bundles this catalogue with the current class CSV and instructions. The catalogue's generated descriptions use category, source family, dominant colours and brightness; directly inspected icons may have more specific descriptions.
+
 ### Skill fields
 
 - `unlock_level`: integer at least 1; normal sequence is `1, 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20`.
 - `name`: required skill/ability name, maximum 20 UTF-8 bytes.
+- `icon_name`: an exact path from `MT2_Icon_Catalog.csv`, such as `abilityicons/attack/warlock_25.png`; blank preserves the base ability icon.
 - `definition`: `Attack`, `Heal`, `Buff`, `Debuff`, or `<blank>`.
 - `activation_type`: confirmed value `Instant`.
 - `cast_time`: confirmed presets `0`, `0.5`, `1`, `2`, `3`, `4`, or `5` seconds.
@@ -104,11 +109,31 @@ The game importer can crash on malformed embedded data. This editor:
 
 - requires a game-exported 280x500 PNG carrier;
 - edits the existing binary `RecordV2` structure instead of inventing a new one;
-- preserves unsupported/model/icon data byte-for-byte;
+- preserves unsupported and model data byte-for-byte, and preserves icons unless an explicit validated `icon_name` is supplied;
 - recompresses the payload and updates its two-byte length header;
 - rereads the finished PNG and verifies both the full record and declared compressed length before reporting success.
 
 Values can be structurally valid but still make poor gameplay. Prefer combinations and ranges already accepted by the in-game editor, and test new cards with backups available.
+
+## Local game-icon cache
+
+The GitHub project and executable do not include MMORPG Tycoon 2 artwork. **Load Game Icons** asks the user for their own installed `MMORPG.zip`, validates each matching PNG and extracts only the `abilityicons` tree to `%LOCALAPPDATA%\MT2ClassTool\icons`. Archive paths, file counts, total size, individual file size, PNG validity and image dimensions are checked before use.
+
+Common Steam install location:
+
+```text
+<Steam Library>\steamapps\common\MMORPG Tycoon 2\Data\MMORPG.zip
+```
+
+Exported character cards are normally stored here, where `<SteamID>` is the player's numeric Steam account folder:
+
+```text
+%APPDATA%\VectorStorm\MMORPG Tycoon 2\<SteamID>\prefabs\characters
+```
+
+The editor detects these locations when possible, remembers folders selected by the user, and provides a **Character Folder** button. **Blank Template** and **Copy LLM Prompt** are included inside **LLM Package**, so they are not separate toolbar actions.
+
+The local icon cache is used only for human previews. PNG cards store an `iconName` asset path, not the icon bitmap itself. LLMs use `MT2_Icon_Catalog.csv` descriptions and tags to select the same path.
 
 ## Command line
 
@@ -117,6 +142,7 @@ py -3 mt2_cli.py template MT2_Class_Template.csv
 py -3 mt2_cli.py export BaseCard.png class.csv
 py -3 mt2_cli.py build BaseCard.png class.csv NewCard.png
 py -3 mt2_cli.py validate NewCard.png
+py -3 mt2_cli.py icons "C:\path\to\MMORPG.zip"
 ```
 
 This is an unofficial community tool and is not affiliated with or endorsed by the developers or publishers of MMORPG Tycoon 2. MMORPG Tycoon 2 and its associated names, artwork, and assets belong to their respective owners. This repository’s licence applies only to the original source code and documentation included here.

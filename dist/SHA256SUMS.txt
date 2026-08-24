@@ -1,1 +1,1 @@
-2894bdca5c21fa2d246aaa8401f3f5074ebda3014ea4573f2de89ec7253c6d5f  MT2ClassTool-Windows-x64.exe
+08a4d31472f2559691581ae15586cfe47ac0e19ecaa142e0e5200e99ce449dcf  MT2ClassTool-Windows-x64.exe

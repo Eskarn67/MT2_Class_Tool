@@ -21,6 +21,9 @@ py -3 -m PyInstaller --noconfirm --clean --onefile --windowed ^
   --collect-all PIL ^
   --hidden-import tkinter ^
   --add-data "mt2_core.py;." ^
+  --add-data "icon_assets.py;." ^
+  --add-data "MT2_Icon_Catalog.csv;." ^
+  --add-data "LLM_GUIDE.md;." ^
   MT2ClassTool.pyw
 if errorlevel 1 goto :failed
 

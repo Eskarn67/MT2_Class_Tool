@@ -4,6 +4,7 @@ import argparse
 import json
 
 from mt2_core import build_card_from_csv, export_card_csv, export_template_csv, validate_card
+from icon_assets import default_icon_cache, extract_ability_icons
 
 
 def main():
@@ -25,6 +26,10 @@ def main():
     validate = commands.add_parser("validate", help="Validate a class PNG and payload header")
     validate.add_argument("png")
 
+    icons = commands.add_parser("icons", help="Extract ability icons from the game's MMORPG.zip")
+    icons.add_argument("game_zip")
+    icons.add_argument("destination", nargs="?", default=str(default_icon_cache()))
+
     args = parser.parse_args()
     if args.command == "template":
         export_template_csv(args.csv)
@@ -36,6 +41,8 @@ def main():
         print(json.dumps(build_card_from_csv(args.base_png, args.csv, args.output_png), indent=2))
     elif args.command == "validate":
         print(json.dumps(validate_card(args.png), indent=2))
+    elif args.command == "icons":
+        print(json.dumps(extract_ability_icons(args.game_zip, args.destination), indent=2))
 
 
 if __name__ == "__main__":

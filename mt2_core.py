@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import struct
 import zlib
 
@@ -19,9 +20,10 @@ CHARACTER_TAGLINE_MAX_BYTES = 80
 CHARACTER_DESCRIPTION_MAX_BYTES = 200
 ABILITY_NAME_MAX_BYTES = 20
 ABILITY_DESCRIPTION_MAX_BYTES = 200
+ICON_NAME_MAX_BYTES = 255
 
 BASE_COLUMNS = [
-    "slot", "unlock_level", "name", "definition", "activation_type",
+    "slot", "unlock_level", "name", "icon_name", "definition", "activation_type",
     "cast_time", "cooldown", "range_type", "target_area", "element",
     "path", "animation", "use_weapon_animation", "health_cost", "mana_cost",
     "rage_cost", "description",
@@ -50,6 +52,11 @@ ANIMATIONS = {
 }
 RANGE_VALUES = {"Self": 0.0, "Melee": 5.0, "Missile": 20.0}
 AREA_VALUES = {"Single": 0.0, "Small Area": 5.0, "Large Area": 15.0}
+ICON_NAME_PATTERN = re.compile(
+    r"^abilityicons/(attack|buff|debuff|heal)/[A-Za-z0-9][A-Za-z0-9_.-]*\.png$",
+    re.IGNORECASE,
+)
+_KNOWN_ICON_NAMES: set[str] | None = None
 
 
 class MT2Error(Exception):
@@ -76,6 +83,42 @@ def _validate_utf8_length(value: str, maximum: int, label: str) -> None:
     byte_count = len(value.encode("utf-8"))
     if byte_count > maximum:
         raise MT2Error(f"{label} is {byte_count} UTF-8 bytes; maximum is {maximum}.")
+
+
+def _known_icon_names() -> set[str]:
+    global _KNOWN_ICON_NAMES
+    if _KNOWN_ICON_NAMES is not None:
+        return _KNOWN_ICON_NAMES
+    _KNOWN_ICON_NAMES = set()
+    catalog_path = Path(__file__).resolve().with_name("MT2_Icon_Catalog.csv")
+    try:
+        with open(catalog_path, "r", newline="", encoding="utf-8-sig") as handle:
+            for row in csv.DictReader(handle):
+                icon_name = (row.get("icon_name") or "").strip().replace("\\", "/")
+                if ICON_NAME_PATTERN.fullmatch(icon_name):
+                    _KNOWN_ICON_NAMES.add(icon_name)
+    except OSError:
+        pass
+    return _KNOWN_ICON_NAMES
+
+
+def normalise_icon_name(value: str, label: str = "Icon name", require_known: bool = False) -> str:
+    """Validate and normalize an MT2 ability icon asset path."""
+    icon_name = value.strip().replace("\\", "/")
+    if not icon_name:
+        return ""
+    _validate_utf8_length(icon_name, ICON_NAME_MAX_BYTES, label)
+    if ".." in icon_name.split("/") or not ICON_NAME_PATTERN.fullmatch(icon_name):
+        raise MT2Error(
+            f"{label} must look like abilityicons/attack/example_01.png "
+            "and use an Attack, Buff, Debuff or Heal category."
+        )
+    parts = icon_name.split("/")
+    icon_name = f"abilityicons/{parts[1].casefold()}/{parts[2]}"
+    known = _known_icon_names() if require_known else set()
+    if known and icon_name not in known:
+        raise MT2Error(f"{label} is not listed in MT2_Icon_Catalog.csv: {icon_name}")
+    return icon_name
 
 
 def signature(name: str) -> bytes:
@@ -554,6 +597,7 @@ def schema_row() -> dict[str, str]:
         "health": "number > 0", "mana": "number >= 0",
         "rage": "number >= 0", "speed": "number >= 0", "slot": "unique integer 1-12",
         "unlock_level": "integer >= 1", "name": "text; required; max 20 UTF-8 bytes",
+        "icon_name": "abilityicons/category/file.png; blank preserves base PNG",
         "definition": "Attack|Heal|Buff|Debuff|<blank>", "activation_type": "Instant",
         "cast_time": "seconds: 0|0.5|1|2|3|4|5", "cooldown": "seconds: 1|2|3|4|5|10|30|60",
         "range_type": "Self|Melee|Missile|number >= 0",
@@ -612,6 +656,7 @@ def extract_document(card_path: str | Path) -> ClassDocument:
             "slot": slot,
             "unlock_level": int(_read_scalar(ability, "levelRequirement")),
             "name": str(_read_scalar(ability, "name")),
+            "icon_name": str(_read_scalar(ability, "iconName")),
             "definition": definition if definition else BLANK_SENTINEL,
             "activation_type": str(_read_scalar(ability, "activationType")),
             "cast_time": _format_number(_read_scalar(ability, "castDuration")),
@@ -675,8 +720,10 @@ def read_document_csv(path: str | Path, fallback_character: dict[str, str] | Non
             reader = csv.DictReader(handle)
             fieldnames = reader.fieldnames or []
             is_v2 = "record_type" in fieldnames
-            optional_v2 = {"character_tagline", "character_description"}
-            required = [column for column in CSV_COLUMNS if column not in optional_v2] if is_v2 else LEGACY_CSV_COLUMNS
+            optional_columns = {"character_tagline", "character_description", "icon_name"}
+            required = [column for column in CSV_COLUMNS if column not in optional_columns] if is_v2 else [
+                column for column in LEGACY_CSV_COLUMNS if column not in optional_columns
+            ]
             missing = [column for column in required if column not in fieldnames]
             if missing:
                 raise MT2Error(f"CSV is missing columns: {', '.join(missing)}")
@@ -779,6 +826,7 @@ def validate_document(document: ClassDocument) -> list[str]:
         if level < 1 or not ability_name:
             raise MT2Error(f"{label}: unlock level must be at least 1 and name is required.")
         _validate_utf8_length(ability_name, ABILITY_NAME_MAX_BYTES, f"{label} ability name")
+        normalise_icon_name(row.get("icon_name", ""), f"{label} icon_name", require_known=True)
         ability_description = row.get("description", "").strip()
         if ability_description.casefold() != BLANK_SENTINEL:
             _validate_utf8_length(ability_description, ABILITY_DESCRIPTION_MAX_BYTES, f"{label} ability description")
@@ -913,6 +961,8 @@ def _configure_ability(source: bytes, slot_index: int, row: dict[str, str]) -> b
     if row["description"]:
         description = "" if row["description"].casefold() == BLANK_SENTINEL else row["description"]
         replacements.append(("description", 2, description))
+    if row.get("icon_name", ""):
+        replacements.append(("iconName", 2, normalise_icon_name(row["icon_name"], f"{label} icon_name", require_known=True)))
     for field, tag, value in replacements:
         ability = _replace_scalar(ability, field, tag, value)
 
