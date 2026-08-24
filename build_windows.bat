@@ -27,9 +27,21 @@ py -3 -m PyInstaller --noconfirm --clean --onefile --windowed ^
   MT2ClassTool.pyw
 if errorlevel 1 goto :failed
 
+echo Building standalone icon tagger...
+py -3 -m PyInstaller --noconfirm --clean --onefile --windowed ^
+  --name MT2IconTagger ^
+  --collect-all PIL ^
+  --hidden-import tkinter ^
+  --add-data "mt2_core.py;." ^
+  --add-data "icon_assets.py;." ^
+  --add-data "MT2_Icon_Catalog.csv;." ^
+  MT2IconTagger.pyw
+if errorlevel 1 goto :failed
+
 echo.
 echo Build complete:
 echo %CD%\dist\MT2ClassTool.exe
+echo %CD%\dist\MT2IconTagger.exe
 pause
 exit /b 0
 

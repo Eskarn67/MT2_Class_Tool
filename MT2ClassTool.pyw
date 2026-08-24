@@ -24,8 +24,8 @@ from mt2_core import (  # noqa: E402
     validate_document, write_document_csv,
 )
 from icon_assets import (  # noqa: E402
-    create_llm_package, default_icon_cache, discover_icon_files, extract_ability_icons,
-    generic_icon_metadata, load_icon_catalog,
+    create_llm_package, default_icon_cache, default_user_catalog, discover_icon_files,
+    extract_ability_icons, generic_icon_metadata, load_icon_catalog,
 )
 
 DARK = {"window": "#091722", "panel": "#10283A", "input": "#081D2C", "border": "#176A9E", "accent": "#1597D4", "selected": "#167CB8", "text": "#E6F2FA", "muted": "#9FB8C8"}
@@ -110,10 +110,17 @@ class MT2ClassTool(tk.Tk):
         self.theme_name = self.settings.get("theme", "dark")
         self.icon_root = Path(self.settings.get("icon_directory") or default_icon_cache())
         self.icon_files = discover_icon_files(self.icon_root)
+        bundled_catalog = APP_DIR / "MT2_Icon_Catalog.csv"
+        custom_catalog = default_user_catalog()
+        self.icon_catalog_path = custom_catalog if custom_catalog.is_file() else bundled_catalog
         try:
-            self.icon_catalog = load_icon_catalog(APP_DIR / "MT2_Icon_Catalog.csv")
+            self.icon_catalog = load_icon_catalog(self.icon_catalog_path)
         except MT2Error:
-            self.icon_catalog = []
+            self.icon_catalog_path = bundled_catalog
+            try:
+                self.icon_catalog = load_icon_catalog(bundled_catalog)
+            except MT2Error:
+                self.icon_catalog = []
         self._icon_photo = None
         self.status = tk.StringVar(value="Open a known-good MT2 class PNG, or import a schema-v2 CSV.")
         self.char_vars = {name: tk.StringVar() for name in (
@@ -639,7 +646,7 @@ class MT2ClassTool(tk.Tk):
             return
 
         def action():
-            catalog_path = APP_DIR / "MT2_Icon_Catalog.csv"
+            catalog_path = self.icon_catalog_path
             guide_path = APP_DIR / "LLM_GUIDE.md"
             if not catalog_path.is_file() or not guide_path.is_file():
                 raise MT2Error("The bundled icon catalogue or LLM guide is missing.")

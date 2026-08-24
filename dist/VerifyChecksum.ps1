@@ -1,0 +1,1 @@
+Get-FileHash .\MT2ClassTool-Windows-x64.exe -Algorithm SHA256

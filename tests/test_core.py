@@ -4,9 +4,12 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from PIL import Image
+
+import mt2_core as core_module
 
 from mt2_core import (
     ABILITY_DESCRIPTION_MAX_BYTES,
@@ -29,8 +32,13 @@ from mt2_core import (
     validate_card,
     validate_document,
     write_document_csv,
+    normalise_icon_name,
 )
-from icon_assets import create_llm_package, discover_icon_files, extract_ability_icons, load_icon_catalog
+from icon_assets import (
+    ICON_CATALOG_COLUMNS, TAG_CATEGORIES, create_llm_package, discover_icon_files,
+    extract_ability_icons, load_icon_catalog, rebuild_catalog_from_icons,
+    save_icon_catalog, infer_tag_category, normalise_tag_category,
+)
 
 
 class CoreTests(unittest.TestCase):
@@ -173,6 +181,84 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(categories, {"Attack", "Buff", "Debuff", "Heal"})
         by_name = {row["icon_name"]: row for row in rows}
         self.assertIn("purple magical spiral", by_name["abilityicons/attack/warlock_25.png"]["visual_description"].casefold())
+
+    def test_icon_catalog_tag_edit_preserves_schema_and_rows(self):
+        catalog_path = Path(__file__).resolve().parents[1] / "MT2_Icon_Catalog.csv"
+        rows = load_icon_catalog(catalog_path)
+        rows[0]["tags"] = "attack,dark,sword,lightning"
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "MT2_Icon_Catalog.csv"
+            save_icon_catalog(output, rows)
+            saved = load_icon_catalog(output)
+            self.assertEqual(len(saved), 578)
+            self.assertEqual(tuple(saved[0]), ICON_CATALOG_COLUMNS)
+            self.assertEqual(saved[0]["tags"], "attack,dark,sword,lightning")
+            self.assertTrue(output.read_bytes().startswith(b"\xef\xbb\xbf"))
+
+    def test_icon_catalog_rejects_duplicate_paths(self):
+        catalog_path = Path(__file__).resolve().parents[1] / "MT2_Icon_Catalog.csv"
+        rows = load_icon_catalog(catalog_path)
+        rows[1]["icon_name"] = rows[0]["icon_name"]
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(MT2Error, "duplicate icon path"):
+                save_icon_catalog(Path(directory) / "duplicate.csv", rows)
+
+    def test_catalog_rebuild_finds_new_icons_and_preserves_manual_tags(self):
+        catalog_path = Path(__file__).resolve().parents[1] / "MT2_Icon_Catalog.csv"
+        existing = load_icon_catalog(catalog_path)[:2]
+        existing[0]["tags"] = "attack,dark,sword,manually-reviewed"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first_path = root / Path(*existing[0]["icon_name"].split("/"))
+            first_path.parent.mkdir(parents=True)
+            Image.new("RGBA", (128, 128), (30, 30, 30, 255)).save(first_path)
+            new_path = root / "abilityicons" / "attack" / "new_sword_99.PNG"
+            Image.new("RGBA", (128, 128), (30, 120, 240, 255)).save(new_path, format="PNG")
+            rows, summary = rebuild_catalog_from_icons(root, existing)
+            by_name = {row["icon_name"]: row for row in rows}
+            self.assertEqual(summary["found"], 2)
+            self.assertEqual(summary["preserved"], 1)
+            self.assertEqual(summary["added"], ["abilityicons/attack/new_sword_99.PNG"])
+            self.assertEqual(summary["missing"], [existing[1]["icon_name"]])
+            self.assertEqual(by_name[existing[0]["icon_name"]]["tags"], "attack,dark,sword,manually-reviewed")
+            self.assertEqual(by_name["abilityicons/attack/new_sword_99.PNG"]["primary_color"], "blue")
+
+    def test_custom_appdata_catalog_allows_new_icon_paths(self):
+        catalog_path = Path(__file__).resolve().parents[1] / "MT2_Icon_Catalog.csv"
+        row = load_icon_catalog(catalog_path)[0]
+        row["icon_name"] = "abilityicons/attack/newly_discovered_584.png"
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"APPDATA": directory}):
+            custom = Path(directory) / "MT2ClassTool" / "MT2_Icon_Catalog.csv"
+            save_icon_catalog(custom, [row])
+            core_module._KNOWN_ICON_NAMES = None
+            self.assertEqual(
+                normalise_icon_name(row["icon_name"], require_known=True),
+                row["icon_name"],
+            )
+        core_module._KNOWN_ICON_NAMES = None
+
+    def test_tag_category_inference_covers_requested_groups(self):
+        self.assertEqual(TAG_CATEGORIES, ("Colour", "Weapon", "Type", "Misc"))
+        expected = {
+            "dark": "Colour",
+            "light": "Colour",
+            "sword": "Weapon",
+            "axe": "Weapon",
+            "arrow": "Weapon",
+            "lightning": "Type",
+            "warlock": "Misc",
+        }
+        for tag, category in expected.items():
+            with self.subTest(tag=tag):
+                self.assertEqual(infer_tag_category(tag), category)
+
+    def test_custom_tag_category_names_are_normalised_and_limited(self):
+        self.assertEqual(normalise_tag_category("  Creature   Theme  "), "Creature Theme")
+        self.assertEqual(normalise_tag_category("Damage & Healing"), "Damage & Healing")
+        with self.assertRaisesRegex(MT2Error, "1-24 characters"):
+            normalise_tag_category("invalid/category")
+        with self.assertRaisesRegex(MT2Error, "1-24 characters"):
+            normalise_tag_category("x" * 25)
 
     def test_llm_package_contains_metadata_but_no_game_artwork(self):
         project = Path(__file__).resolve().parents[1]

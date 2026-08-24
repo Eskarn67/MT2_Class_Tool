@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 import struct
@@ -90,15 +91,20 @@ def _known_icon_names() -> set[str]:
     if _KNOWN_ICON_NAMES is not None:
         return _KNOWN_ICON_NAMES
     _KNOWN_ICON_NAMES = set()
-    catalog_path = Path(__file__).resolve().with_name("MT2_Icon_Catalog.csv")
-    try:
-        with open(catalog_path, "r", newline="", encoding="utf-8-sig") as handle:
-            for row in csv.DictReader(handle):
-                icon_name = (row.get("icon_name") or "").strip().replace("\\", "/")
-                if ICON_NAME_PATTERN.fullmatch(icon_name):
-                    _KNOWN_ICON_NAMES.add(icon_name)
-    except OSError:
-        pass
+    appdata = Path(os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA") or Path.home())
+    catalog_paths = (
+        Path(__file__).resolve().with_name("MT2_Icon_Catalog.csv"),
+        appdata / "MT2ClassTool" / "MT2_Icon_Catalog.csv",
+    )
+    for catalog_path in catalog_paths:
+        try:
+            with open(catalog_path, "r", newline="", encoding="utf-8-sig") as handle:
+                for row in csv.DictReader(handle):
+                    icon_name = (row.get("icon_name") or "").strip().replace("\\", "/")
+                    if ICON_NAME_PATTERN.fullmatch(icon_name):
+                        _KNOWN_ICON_NAMES.add(icon_name)
+        except OSError:
+            pass
     return _KNOWN_ICON_NAMES
 
 
