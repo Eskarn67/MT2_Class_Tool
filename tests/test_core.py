@@ -2,6 +2,7 @@ import csv
 from io import BytesIO
 import os
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -98,6 +99,63 @@ class CoreTests(unittest.TestCase):
             build_card_from_csv(self.card, csv_path, png_path)
             self.assertEqual(read_card(self.card).record, read_card(png_path).record)
             self.assertTrue(validate_card(png_path)["header_matches_payload"])
+
+    def test_every_supported_skill_count_round_trips_from_a_one_skill_card(self):
+        base = Path(__file__).resolve().parents[1] / "Cards" / "Template.png"
+        with tempfile.TemporaryDirectory() as directory:
+            csv_path = Path(directory) / "skills.csv"
+            one_skill_card = Path(directory) / "one-skill.png"
+            output_png = Path(directory) / "output.png"
+            export_template_csv(csv_path, 1)
+            build_card_from_csv(base, csv_path, one_skill_card)
+
+            for count in range(1, core_module.MAX_SKILLS + 1):
+                with self.subTest(count=count):
+                    export_template_csv(csv_path, count)
+                    expected = read_document_csv(csv_path)
+                    build_card_from_csv(one_skill_card, csv_path, output_png)
+                    result = validate_card(output_png)
+                    self.assertEqual(result["skills"], count)
+                    self.assertTrue(result["header_matches_payload"])
+                    export_card_csv(output_png, csv_path)
+                    actual = read_document_csv(csv_path)
+                    self.assertEqual([row["slot"] for row in actual.skills], [str(i) for i in range(1, count + 1)])
+                    self.assertEqual([row["name"] for row in actual.skills], [row["name"] for row in expected.skills])
+                    _, abilities, _ = core_module._split_abilities(read_card(output_png).record)
+                    self.assertEqual([core_module._read_scalar(ability, "displaySlot") for ability in abilities], list(range(count)))
+
+    def test_png_ability_count_must_match_its_records(self):
+        base = Path(__file__).resolve().parents[1] / "Cards" / "Template.png"
+        record = bytearray(read_card(base).record)
+        signature = core_module.signature("ability")
+        offset = record.index(signature) + len(signature)
+        struct.pack_into(">Q", record, offset, 1)
+        with self.assertRaisesRegex(MT2Error, "ability records do not match"):
+            core_module._split_abilities(bytes(record))
+
+    def test_csv_rejects_invalid_skill_counts_and_slots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            csv_path = Path(directory) / "skills.csv"
+            export_template_csv(csv_path, 2)
+            with csv_path.open(newline="", encoding="utf-8-sig") as handle:
+                reader = csv.DictReader(handle)
+                rows = list(reader)
+                columns = reader.fieldnames
+            metadata, skills = rows[:-2], rows[-2:]
+            cases = {
+                "no skills": [],
+                "too many skills": skills * 7,
+                "missing slot": [{**skills[0], "slot": "3"}, skills[1]],
+                "duplicate slot": [skills[0], skills[0]],
+            }
+            for name, invalid_skills in cases.items():
+                with self.subTest(name=name):
+                    with csv_path.open("w", newline="", encoding="utf-8-sig") as handle:
+                        writer = csv.DictWriter(handle, fieldnames=columns)
+                        writer.writeheader()
+                        writer.writerows(metadata + invalid_skills)
+                    with self.assertRaises(MT2Error):
+                        read_document_csv(csv_path)
 
     def test_icon_name_round_trip_and_confirmed_change(self):
         first = Path("upload/Dreadknight.png")

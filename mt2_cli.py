@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from mt2_core import build_card_from_csv, export_card_csv, export_template_csv, validate_card
+from mt2_core import MAX_SKILLS, MIN_SKILLS, build_card_from_csv, export_card_csv, export_template_csv, validate_card
 from icon_assets import default_icon_cache, extract_ability_icons
 
 
@@ -11,10 +11,11 @@ def main():
     parser = argparse.ArgumentParser(description="MMORPG Tycoon 2 class-card CSV tool")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    template = commands.add_parser("template", help="Export a blank 12-skill CSV template")
+    template = commands.add_parser("template", help="Export a blank CSV template")
     template.add_argument("csv")
+    template.add_argument("--skills", type=int, choices=range(MIN_SKILLS, MAX_SKILLS + 1), default=MAX_SKILLS)
 
-    export = commands.add_parser("export", help="Export the 12 skills in a PNG to CSV")
+    export = commands.add_parser("export", help="Export the skills in a PNG to CSV")
     export.add_argument("png")
     export.add_argument("csv")
 
@@ -32,7 +33,7 @@ def main():
 
     args = parser.parse_args()
     if args.command == "template":
-        export_template_csv(args.csv)
+        export_template_csv(args.csv, args.skills)
         print(f"Created {args.csv}")
     elif args.command == "export":
         export_card_csv(args.png, args.csv)

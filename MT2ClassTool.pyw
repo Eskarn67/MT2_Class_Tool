@@ -19,8 +19,8 @@ from mt2_core import (  # noqa: E402
     AREA_VALUES, BLANK_SENTINEL, CAST_TIMES, CHARACTER_DESCRIPTION_MAX_BYTES,
     CHARACTER_NAME_MAX_BYTES, CHARACTER_TAGLINE_MAX_BYTES, COOLDOWNS, ClassDocument,
     DEFINITIONS, EFFECT_TO_INTERNAL, ELEMENTS, LEGACY_CSV_COLUMNS, MAX_EFFECTS,
-    MT2Error, PATHS, RANGE_VALUES, SKILL_COUNT, build_card_from_document,
-    export_template_csv, extract_document, read_document_csv, validate_card,
+    MAX_SKILLS, MIN_SKILLS, MT2Error, PATHS, RANGE_VALUES, build_card_from_document,
+    export_template_csv, extract_document, new_skill, read_document_csv, validate_card,
     validate_document, write_document_csv,
 )
 from icon_assets import (  # noqa: E402
@@ -157,7 +157,7 @@ class MT2ClassTool(tk.Tk):
             ("Character Folder", self.open_character_folder, "Open the game's exported character prefab folder in File Explorer."),
             ("Load Game Icons", self.load_game_icons, "Select the game's Data\\MMORPG.zip and extract only ability icons into the editor's local cache."),
             ("Import CSV", self.import_csv, "Load character and skill values from a self-describing MT2 class CSV."),
-            ("Export CSV", self.export_csv, "Save the currently displayed character and all 12 skills as an editable CSV."),
+            ("Export CSV", self.export_csv, "Save the character and its current skills as an editable CSV."),
             ("LLM Package", self.export_llm_package, "Create a ZIP containing the class CSV with its schema and references, LLM instructions, prompt and searchable icon catalogue."),
             ("Build & Verify PNG", self.build_png, "Encode the current values into a new character PNG, then decode it again to verify the payload."),
         )
@@ -190,15 +190,27 @@ class MT2ClassTool(tk.Tk):
         left, right = ttk.Frame(panes, padding=(0, 0, 8, 0)), ttk.Frame(panes)
         panes.add(left, weight=5)
         panes.add(right, weight=7)
-        ttk.Label(left, text="All 12 Skills", style="Section.TLabel").pack(anchor="w", pady=(0, 5))
+        skill_header = ttk.Frame(left)
+        skill_header.pack(fill="x", pady=(0, 5))
+        self.skill_count_label = ttk.Label(skill_header, text="Skills", style="Section.TLabel")
+        self.skill_count_label.pack(side="left")
+        self.remove_skill_button = ttk.Button(skill_header, text="Remove Last", command=self._remove_last_skill, state="disabled")
+        self.remove_skill_button.pack(side="right")
+        self.add_skill_button = ttk.Button(skill_header, text="Add Skill", command=self._add_skill, state="disabled")
+        self.add_skill_button.pack(side="right", padx=5)
         columns = ("slot", "level", "name", "icon", "definition", "cast", "cooldown", "cost", "effects")
-        self.tree = ttk.Treeview(left, columns=columns, show="headings", selectmode="browse", height=16)
+        skill_list = ttk.Frame(left)
+        skill_list.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(skill_list, columns=columns, show="headings", selectmode="browse", height=16)
         headings = {"slot": "#", "level": "Lvl", "name": "Name", "icon": "Icon", "definition": "Type", "cast": "Cast", "cooldown": "CD", "cost": "Cost", "effects": "Effects"}
         widths = {"slot": 34, "level": 42, "name": 135, "icon": 110, "definition": 68, "cast": 48, "cooldown": 48, "cost": 82, "effects": 225}
         for column in columns:
             self.tree.heading(column, text=headings[column])
             self.tree.column(column, width=widths[column], minwidth=30, stretch=column in {"name", "effects"})
-        self.tree.pack(fill="both", expand=True)
+        skill_scroll = ttk.Scrollbar(skill_list, orient="vertical", command=self.tree.yview)
+        skill_scroll.pack(side="right", fill="y")
+        self.tree.configure(yscrollcommand=skill_scroll.set)
+        self.tree.pack(side="left", fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", self._select_skill)
         nav = ttk.Frame(left)
         nav.pack(fill="x", pady=(7, 0))
@@ -335,6 +347,10 @@ class MT2ClassTool(tk.Tk):
 
     def _refresh_tree(self):
         selected = str(self.current_slot or 1)
+        count = len(self.skills)
+        self.skill_count_label.configure(text=f"Skills ({count}/{MAX_SKILLS})" if count else "Skills")
+        self.add_skill_button.configure(state="normal" if MIN_SKILLS <= count < MAX_SKILLS else "disabled")
+        self.remove_skill_button.configure(state="normal" if count > MIN_SKILLS else "disabled")
         for item in self.tree.get_children(): self.tree.delete(item)
         for row in self.skills:
             effects = ", ".join(row.get(f"effect_{i}_type", "") for i in range(1, MAX_EFFECTS + 1) if row.get(f"effect_{i}_type", "")) or "MISSING"
@@ -356,7 +372,7 @@ class MT2ClassTool(tk.Tk):
             variables[0].set(row.get(f"effect_{index}_type", "")); variables[1].set(row.get(f"effect_{index}_value", "")); variables[2].set(row.get(f"effect_{index}_duration", ""))
         self.description.delete("1.0", "end"); self.description.insert("1.0", row.get("description", ""))
         self._refresh_icon_preview()
-        self.status.set(f"Editing skill {new_slot} of {SKILL_COUNT}.")
+        self.status.set(f"Editing skill {new_slot} of {len(self.skills)}.")
 
     def _flush_skill(self):
         if self.current_slot is None or not self.skills: return
@@ -374,14 +390,44 @@ class MT2ClassTool(tk.Tk):
 
     def _move(self, delta: int):
         if not self.skills: return
-        slot = max(1, min(SKILL_COUNT, (self.current_slot or 1) + delta))
-        self.tree.selection_set(str(slot)); self.tree.focus(str(slot)); self.tree.see(str(slot))
+        slot = max(MIN_SKILLS, min(len(self.skills), (self.current_slot or 1) + delta))
+        self._focus_skill(slot)
+
+    def _focus_skill(self, slot: int):
+        item = str(slot)
+        self.tree.selection_set(item)
+        self.tree.focus(item)
+        self.tree.see(item)
+        self._select_skill()
+
+    def _add_skill(self):
+        if not MIN_SKILLS <= len(self.skills) < MAX_SKILLS:
+            return
+        self._flush_skill()
+        slot = len(self.skills) + 1
+        self.skills.append(new_skill(slot))
+        self._refresh_tree()
+        self._focus_skill(slot)
+
+    def _remove_last_skill(self):
+        if len(self.skills) <= MIN_SKILLS:
+            return
+        self._flush_skill()
+        self.skills.pop()
+        if self.current_slot and self.current_slot > len(self.skills):
+            self.current_slot = None
+            slot = len(self.skills)
+        else:
+            slot = self.current_slot or 1
+        self._refresh_tree()
+        self._focus_skill(slot)
+        self.status.set(f"Editing skill {slot} of {len(self.skills)}.")
 
     def _duplicate(self):
-        if not self.current_slot or self.current_slot >= SKILL_COUNT: return
+        if not self.current_slot or self.current_slot >= len(self.skills): return
         self._flush_skill(); target_slot = self.current_slot + 1
         source = dict(self.skills[self.current_slot - 1]); source["slot"] = str(target_slot); source["unlock_level"] = self.skills[target_slot - 1]["unlock_level"]; source["name"] += " Copy"
-        self.skills[target_slot - 1] = source; self._refresh_tree(); self.tree.selection_set(str(target_slot))
+        self.skills[target_slot - 1] = source; self._refresh_tree(); self._focus_skill(target_slot)
 
     def _icon_status_text(self) -> str:
         count = len(self.icon_files)
@@ -676,10 +722,10 @@ class MT2ClassTool(tk.Tk):
         if Path(path).resolve() == Path(self.base_png).resolve(): messagebox.showerror("MT2 Class Editor", "Choose a new filename; the base PNG will not be overwritten."); return
         self.settings["character_directory"] = str(Path(path).parent)
         self._save_settings()
-        self._run(lambda: build_card_from_document(self.base_png, self._document(), path), f"Built, reread and verified working PNG: {path}")
+        self._run(lambda: build_card_from_document(self.base_png, self._document(), path), f"Built and verified PNG: {path}")
 
     def _llm_prompt(self) -> str:
-        return "Create or edit this MMORPG Tycoon 2 character class using only values allowed by the SCHEMA row. Fill the CHARACTER row, including character_name, character_tagline, character_description, health, mana, rage, and speed. Respect these UTF-8 byte limits: character_name 20, character_tagline 80, character_description 200, every SKILL name 20, and every SKILL description 200. Use only icon_name paths listed in MT2_Icon_Catalog.csv; choose them by category, visual_description and tags, or leave icon_name blank to preserve the base PNG icon. Read and preserve all three REFERENCE rows: they define every effect name, what its value means, its duration rule, and its behavior. Preserve the exact CSV headers, one SCHEMA row, one CHARACTER row, three REFERENCE rows, all 12 SKILL rows, unique slot numbers 1-12, and schema_version 2. Put effects only into SKILL effect_N_type/value/duration triplets. Never combine either member of these pairs on one skill: Damage/Heal; Damage Over Time/Heal Over Time; Drain Mana/Charge Mana; Drain Mana Over Time/Charge Mana Over Time; Reduce Rage/Generate Rage; Drain Rage Over Time/Generate Rage Over Time; Protect/Weaken. Return only the complete class CSV in a code block, with no commentary."
+        return "Create or edit this MMORPG Tycoon 2 character class using only values allowed by the SCHEMA row. Fill the CHARACTER row, including character_name, character_tagline, character_description, health, mana, rage, and speed. Respect these UTF-8 byte limits: character_name 20, character_tagline 80, character_description 200, every SKILL name 20, and every SKILL description 200. Use only icon_name paths listed in MT2_Icon_Catalog.csv; choose them by category, visual_description and tags, or leave icon_name blank to preserve the base PNG icon. Read and preserve all three REFERENCE rows: they define every effect name, what its value means, its duration rule, and its behavior. Preserve the exact CSV headers, one SCHEMA row, one CHARACTER row, three REFERENCE rows and schema_version 2. Include 1-12 SKILL rows using the requested count, or keep the original count if none was requested. Use unique consecutive slot numbers starting at 1. Put effects only into SKILL effect_N_type/value/duration triplets. Never combine either member of these pairs on one skill: Damage/Heal; Damage Over Time/Heal Over Time; Drain Mana/Charge Mana; Drain Mana Over Time/Charge Mana Over Time; Reduce Rage/Generate Rage; Drain Rage Over Time/Generate Rage Over Time; Protect/Weaken. Return only the complete class CSV in a code block, with no commentary."
 
     def copy_llm_prompt(self):
         prompt = self._llm_prompt()

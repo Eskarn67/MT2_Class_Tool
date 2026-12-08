@@ -11,7 +11,8 @@ import zlib
 from PIL import Image
 
 
-SKILL_COUNT = 12
+MIN_SKILLS = 1
+MAX_SKILLS = 12
 SCHEMA_VERSION = "2"
 UNLOCK_LEVELS = [1, 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
 MAX_EFFECTS = 8
@@ -302,20 +303,27 @@ def _read_scalar(record: bytes, name: str):
 
 
 def _split_abilities(record: bytes) -> tuple[int, list[bytes], int]:
-    ability_start = record.find(signature("ability"))
+    container = signature("ability")
+    ability_start = record.find(container)
+    count_offset = ability_start + len(container)
+    first_ability = count_offset + 8
+    boss_start = record.find(signature("bossPhases"), first_ability)
+    if ability_start < 0 or boss_start < 0:
+        raise MT2Error("Could not locate the ability container boundaries.")
+
+    count = struct.unpack_from(">Q", record, count_offset)[0]
+    _validate_skill_count(count, "PNG ability container")
     marker = signature("mmoAbilityPrototype")
     starts: list[int] = []
-    cursor = ability_start
+    cursor = first_ability
     while True:
-        cursor = record.find(marker, cursor + 1)
+        cursor = record.find(marker, cursor, boss_start)
         if cursor < 0:
             break
         starts.append(cursor)
-    if len(starts) != SKILL_COUNT:
-        raise MT2Error(f"Expected {SKILL_COUNT} ability slots, found {len(starts)}.")
-    boss_start = record.find(signature("bossPhases"), starts[-1])
-    if ability_start < 0 or boss_start < 0:
-        raise MT2Error("Could not locate the ability container boundaries.")
+        cursor += len(marker)
+    if len(starts) != count or starts[0] != first_ability:
+        raise MT2Error(f"PNG declares {count} abilities, but its ability records do not match.")
     abilities = [record[start:end] for start, end in zip(starts, starts[1:] + [boss_start])]
     return ability_start, abilities, boss_start
 
@@ -580,7 +588,13 @@ def _configure_character(record: bytes, character: dict[str, str]) -> bytes:
     return record
 
 
-def _blank_skill(slot: int) -> dict[str, str]:
+def _validate_skill_count(count: int, label: str) -> None:
+    if not MIN_SKILLS <= count <= MAX_SKILLS:
+        raise MT2Error(f"{label} must contain {MIN_SKILLS} to {MAX_SKILLS} skills, found {count}.")
+
+
+def new_skill(slot: int) -> dict[str, str]:
+    _validate_skill_count(slot, "Skill list")
     row = {column: "" for column in LEGACY_CSV_COLUMNS}
     row.update({
         "slot": str(slot), "unlock_level": str(UNLOCK_LEVELS[slot - 1]),
@@ -601,7 +615,8 @@ def schema_row() -> dict[str, str]:
         "character_tagline": "max 80 UTF-8 bytes; blank preserves base; <blank> erases",
         "character_description": "max 200 UTF-8 bytes; blank preserves base; <blank> erases",
         "health": "number > 0", "mana": "number >= 0",
-        "rage": "number >= 0", "speed": "number >= 0", "slot": "unique integer 1-12",
+        "rage": "number >= 0", "speed": "number >= 0",
+        "slot": f"consecutive integers 1 through the number of SKILL rows ({MIN_SKILLS}-{MAX_SKILLS})",
         "unlock_level": "integer >= 1", "name": "text; required; max 20 UTF-8 bytes",
         "icon_name": "abilityicons/category/file.png; blank preserves base PNG",
         "definition": "Attack|Heal|Buff|Debuff|<blank>", "activation_type": "Instant",
@@ -643,12 +658,13 @@ def effect_reference_rows() -> list[dict[str, str]]:
     return rows
 
 
-def export_template_csv(path: str | Path) -> None:
+def export_template_csv(path: str | Path, skill_count: int = MAX_SKILLS) -> None:
+    _validate_skill_count(skill_count, "CSV template")
     character = {
         "character_name": "New Class", "character_tagline": "", "character_description": "",
         "health": "20", "mana": "10", "rage": "0", "speed": "5",
     }
-    _write_document_csv(path, ClassDocument(character, [_blank_skill(slot) for slot in range(1, SKILL_COUNT + 1)]))
+    _write_document_csv(path, ClassDocument(character, [new_skill(slot) for slot in range(1, skill_count + 1)]))
 
 
 def extract_document(card_path: str | Path) -> ClassDocument:
@@ -773,18 +789,19 @@ def read_document_csv(path: str | Path, fallback_character: dict[str, str] | Non
         character = dict(fallback_character or {})
         if not character:
             raise MT2Error("Legacy skills-only CSV requires a base PNG so character values can be preserved.")
-    if len(skill_rows) != SKILL_COUNT:
-        raise MT2Error(f"CSV must contain exactly {SKILL_COUNT} SKILL rows, found {len(skill_rows)}.")
+    skill_count = len(skill_rows)
+    _validate_skill_count(skill_count, "CSV")
     by_slot: dict[int, dict[str, str]] = {}
     for row_number, row in enumerate(skill_rows, 2):
         try:
             slot = int(row["slot"])
         except ValueError as exc:
             raise MT2Error(f"CSV row {row_number}: slot must be an integer.") from exc
-        if slot not in range(1, SKILL_COUNT + 1) or slot in by_slot:
-            raise MT2Error(f"CSV row {row_number}: slot must be a unique number from 1 to {SKILL_COUNT}.")
+        if not 1 <= slot <= skill_count or slot in by_slot:
+            raise MT2Error(f"CSV row {row_number}: slot must be a unique number from 1 to {skill_count}.")
+        row["slot"] = str(slot)
         by_slot[slot] = {key: row.get(key, "") for key in LEGACY_CSV_COLUMNS}
-    document = ClassDocument(character, [by_slot[slot] for slot in range(1, SKILL_COUNT + 1)])
+    document = ClassDocument(character, [by_slot[slot] for slot in range(1, skill_count + 1)])
     validate_document(document)
     return document
 
@@ -798,8 +815,8 @@ def read_skill_csv(path: str | Path) -> list[dict[str, str]]:
 
 
 def validate_document(document: ClassDocument) -> list[str]:
-    if len(document.skills) != SKILL_COUNT:
-        raise MT2Error(f"Document must contain exactly {SKILL_COUNT} skills.")
+    skill_count = len(document.skills)
+    _validate_skill_count(skill_count, "Document")
     name = document.character.get("character_name", "").strip()
     if not name:
         raise MT2Error("Character name cannot be empty.")
@@ -825,8 +842,8 @@ def validate_document(document: ClassDocument) -> list[str]:
             level = int(row.get("unlock_level", ""))
         except ValueError as exc:
             raise MT2Error(f"{label}: slot and unlock_level must be integers.") from exc
-        if slot not in range(1, SKILL_COUNT + 1) or slot in seen_slots:
-            raise MT2Error(f"{label}: slot must be unique from 1 to {SKILL_COUNT}.")
+        if not 1 <= slot <= skill_count or slot in seen_slots:
+            raise MT2Error(f"{label}: slot must be unique from 1 to {skill_count}.")
         seen_slots.add(slot)
         ability_name = row.get("name", "").strip()
         if level < 1 or not ability_name:
@@ -872,8 +889,8 @@ def validate_document(document: ClassDocument) -> list[str]:
             count += 1
         if not count:
             raise MT2Error(f"{label}: at least one effect is required.")
-        if level != UNLOCK_LEVELS[index - 1]:
-            warnings.append(f"Slot {index} uses nonstandard unlock level {level}.")
+        if level != UNLOCK_LEVELS[slot - 1]:
+            warnings.append(f"Slot {slot} uses nonstandard unlock level {level}.")
     return warnings
 
 
@@ -984,12 +1001,14 @@ def build_card_from_document(base_png: str | Path, document: ClassDocument, outp
     card = read_card(base_png)
     validate_document(document)
     ability_start, source_abilities, boss_start = _split_abilities(card.record)
+    ordered_skills = sorted(document.skills, key=lambda row: int(row["slot"]))
     new_abilities = [
-        _configure_ability(source, slot_index, row)
-        for slot_index, (source, row) in enumerate(zip(source_abilities, document.skills))
+        _configure_ability(source_abilities[min(slot_index, len(source_abilities) - 1)], slot_index, row)
+        for slot_index, row in enumerate(ordered_skills)
     ]
     new_record = card.record[:ability_start] + _composite("ability", new_abilities) + card.record[boss_start:]
     new_record = _configure_character(new_record, document.character)
+    _split_abilities(new_record)
     write_card(card, new_record, output_png)
     verified = read_card(output_png)
     return {

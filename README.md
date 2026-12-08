@@ -1,6 +1,6 @@
 # MMORPG Tycoon 2 Class Editor
 
-A Windows desktop editor for the character data hidden inside MMORPG Tycoon 2 class-card PNG files. It keeps all 12 skills visible in one window and supports a self-describing CSV designed for safe collaboration with an LLM.
+A Windows desktop editor for the character data hidden inside MMORPG Tycoon 2 class-card PNG files. It supports 1–12 skills per card and a self-describing CSV for editing with an LLM.
 
 The editor changes the class name, tagline, description, base health, mana, rage, movement speed, supported skill fields and ability icons. The base PNG's model, colours, scales and costume are preserved. An icon is also preserved whenever its `icon_name` field is left blank.
 
@@ -26,7 +26,7 @@ Python is needed only to build the EXE. The resulting executable includes Python
 
 1. Export a known-good 280x500 character-class PNG from MMORPG Tycoon 2.
 2. Back up your game save and that PNG.
-3. Open the PNG with **Open Base PNG**. The editor loads the character and all 12 skills.
+3. Open the PNG with **Open Base PNG**. The editor loads the character and its current skills.
 4. Optional: click **Load Game Icons** and select `MMORPG.zip` from the game's `Data` folder. The editor safely extracts only `abilityicons/*.png` into the user's local application-data cache.
 5. Edit directly in the window, or click **Export CSV**.
 6. For an LLM, use **LLM Package** to export the class CSV, icon catalogue, guide and prompt together. The package contains icon descriptions and asset paths, not copyrighted image files.
@@ -38,7 +38,7 @@ Never overwrite the base card. The editor blocks that operation.
 ## Editor layout
 
 - **Character:** name, card tagline, longer class description, health, mana, rage and speed.
-- **All 12 Skills:** a permanent overview showing slot, level, name, selected icon, definition, cast, cooldown, costs and effect summary.
+- **Skills** shows the current count, slot, level, name, icon, definition, cast, cooldown, costs and effects. Use **Add Skill** or **Remove Last** to change the count within 1–12.
 - **Selected Skill:** mechanics, costs, visuals, searchable icon picker, eight effect positions and description on one scrollable page—no three-tab modal.
 - **Icon browser:** previews locally extracted game icons and searches 578 confirmed assets by category, family, filename, colour, brightness, description and tags.
 - **Dark/light mode:** dark mode is the default; the top-right toggle is remembered between launches.
@@ -51,9 +51,11 @@ The first column is `record_type`. Every CSV contains:
 - one `SCHEMA` row describing valid values and constraints in the same columns an LLM will edit;
 - one `CHARACTER` row containing name, tagline, description, health, mana, rage and speed;
 - three `REFERENCE` rows explaining every effect's exact dropdown name, value meaning, duration rule and behavior;
-- exactly twelve `SKILL` rows with unique slots 1–12.
+- 1–12 `SKILL` rows, with each slot from 1 through the number of skills appearing exactly once.
 
 The schema version is `2`. The editor can still import the earlier skills-only CSV when a base PNG is already open, so character values can be preserved safely.
+
+The bundled CSV template starts with 12 skills. To generate a shorter template, run `python mt2_cli.py template My_Class.csv --skills 4` with your preferred count.
 
 `character_tagline` is the short line shown below the class name. `character_description` is the larger class-role/flavor paragraph. Leaving either blank preserves the base PNG's current value; use `<blank>` to deliberately erase it. Older schema-v2 CSVs without these two columns remain importable when a base PNG is open.
 
@@ -108,8 +110,8 @@ The editor rejects these conflicts before touching an output PNG.
 The game importer can crash on malformed embedded data. This editor:
 
 - requires a game-exported 280x500 PNG carrier;
-- edits the existing binary `RecordV2` structure instead of inventing a new one;
-- preserves unsupported and model data byte-for-byte, and preserves icons unless an explicit validated `icon_name` is supplied;
+- updates the ability count in the existing `RecordV2` structure;
+- preserves the model and uses the matching base ability for each slot. Slots beyond the base card's count use its last ability as a template, including its icon and description when those fields are blank;
 - recompresses the payload and updates its two-byte length header;
 - rereads the finished PNG and verifies both the full record and declared compressed length before reporting success.
 
